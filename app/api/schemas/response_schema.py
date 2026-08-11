@@ -7,7 +7,7 @@ from typing import Optional
 
 
 class GradeResponse(BaseModel):
-    grade: int  # 1-5
+    grade: str  # "A" / "B" / "C" / "Edible" / "Reject"
     score: float  # skor weighted mentah, sebelum dibulatkan ke grade
     diameter_cm: float
     orange_percentage: float

@@ -18,7 +18,7 @@ class GradingResult:
     orange_percentage: float
     weight_grams: float
     score: float
-    grade: int
+    grade: str  # "A" / "B" / "C" / "Edible" / "Reject"
 
     def to_dict(self) -> dict:
         return asdict(self)
