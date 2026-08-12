@@ -1,106 +1,55 @@
 """
-Segmentasi: memisahkan area jeruk dari background di foto.
+Segmentasi buah dari background: cari kontur objek utama (jeruk) di frame
+memakai threshold warna HSV + morphology, murni classic CV (non-ML).
 
-Non-ML — pakai pendekatan classical CV: threshold di HSV (saturasi + value)
-lalu ambil contour terbesar. Ide dasarnya: background netral (meja putih/
-abu-abu) punya saturasi sangat rendah dibanding permukaan jeruk yang jenuh
-warna, jadi threshold saturasi saja biasanya sudah cukup memisahkan objek.
-
-KETERBATASAN YANG SUDAH DIUJI DAN PERLU DIKETAHUI:
-Permukaan mengkilap/glossy (studio backdrop, meja mengkilap, dsb) bisa
-memantulkan warna jeruk ke sekitarnya. Kalau pantulan itu punya GRADASI
-HALUS ke permukaan jeruk asli (bukan tepi tegas), dia bisa ikut lolos
-threshold dan tersambung ke mask utama -- dan secara topologi memang TIDAK
-BISA dipisahkan dengan bersih pakai operasi morfologi (sudah dicoba: erode
-bertingkat, morphological reconstruction -- semuanya tidak reliable untuk
-kasus gradasi halus, karena tidak ada "leher tipis" yang jelas untuk
-dipotong).
-
-Solusi yang dipilih di sini BUKAN mencoba memperbaiki kasus itu secara
-algoritmik (berisiko merusak kasus normal yang sudah bagus), tapi:
-1. Tetap pakai pipeline yang simpel & terbukti solid untuk kondisi umum.
-2. Sediakan calculate_solidity() untuk MENDETEKSI kalau hasil segmentasi
-   mencurigakan (mask jauh dari bentuk cembung yang wajar untuk jeruk),
-   supaya pemanggil (grading_service) bisa memilih menolak/minta foto
-   ulang alih-alih diam-diam menghasilkan ukuran yang salah.
-
-REKOMENDASI SETUP FISIK: pakai background MATTE (tidak mengkilap), idealnya
-warna gelap/kontras jauh dari oranye (biru tua, hijau tua, atau hitam
-matte). Ini menghilangkan akar masalah reflection sepenuhnya, jauh lebih
-reliable daripada mencoba mengoreksinya lewat kode.
+Rentang HSV di sini sengaja lebar (mencakup hijau-kuning-oranye) supaya
+jeruk yang belum matang penuh tetap ter-segmentasi sebagai objek — warna
+"matang"-nya sendiri baru dihitung terpisah di color_analyzer.py.
 """
 
 import cv2
 import numpy as np
+from typing import Optional
 
-SATURATION_MIN = 60
-VALUE_MIN = 110
-MORPH_KERNEL_SIZE = 15
+# Rentang HSV OpenCV (H: 0-179, S/V: 0-255) untuk kulit jeruk secara umum.
+LOWER_FRUIT_HSV = np.array([5, 60, 60])
+UPPER_FRUIT_HSV = np.array([45, 255, 255])
 
-# Solidity = luas contour MENTAH (sebelum convex hull) / luas convex
-# hull-nya. Jeruk yang tersegmentasi bersih (bentuk cembung wajar)
-# solidity-nya mendekati 1.0. Solidity yang jauh di bawah ini
-# mengindikasikan ada tonjolan non-cembung yang "ditelan" convex hull --
-# indikasi kuat reflection/shadow ikut ke-threshold.
-SOLIDITY_WARNING_THRESHOLD = 0.95
+_MORPH_KERNEL = np.ones((5, 5), np.uint8)
 
-
-def _raw_largest_contour(image: np.ndarray):
-    """
-    Internal: jalankan threshold + cleanup morfologi, kembalikan contour
-    terbesar SEBELUM convex hull diterapkan. Dipakai bareng oleh
-    segment_fruit() dan calculate_solidity() supaya logic threshold-nya
-    cuma ada di satu tempat.
-
-    Return None kalau tidak ada contour sama sekali.
-    """
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    raw_mask = cv2.inRange(
-        hsv,
-        (0, SATURATION_MIN, VALUE_MIN),
-        (179, 255, 255),
-    )
-
-    kernel = np.ones((MORPH_KERNEL_SIZE, MORPH_KERNEL_SIZE), np.uint8)
-    cleaned = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, kernel)
-    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, kernel)
-
-    contours, _ = cv2.findContours(cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        return None
-    return max(contours, key=cv2.contourArea)
+# Solidity = luas kontur / luas convex hull-nya. Jeruk asli (bentuknya
+# cembung & bulat) solidity-nya mendekati 1.0. Solidity yang jauh di
+# bawah ini biasanya tanda ada reflection/shadow yang ikut ke-threshold
+# warna, bikin tepi mask jadi tidak rata (cekung di beberapa titik) --
+# indikasi hasil diameter/warna berikutnya berpotensi tidak akurat.
+SOLIDITY_WARNING_THRESHOLD = 0.90
 
 
 def segment_fruit(image: np.ndarray) -> np.ndarray:
     """
-    Terima image (BGR, hasil cv2.imdecode/cv2.imread), kembalikan mask
-    biner (255 = jeruk, 0 = background) sebesar frame asli.
-
-    Mengembalikan mask kosong (semua nol) kalau tidak ada contour yang
-    terdeteksi sama sekali.
-
-    Catatan: fungsi ini TIDAK memvalidasi kualitas hasil segmentasi.
-    Pemanggil yang peduli soal itu (misal grading_service) sebaiknya cek
-    juga lewat calculate_solidity(image) -- lihat docstring modul ini.
+    Kembalikan binary mask (nilai 0/255) berukuran sama dengan `image`,
+    berisi area buah utama saja (kontur terbesar yang lolos threshold
+    warna) — supaya noise kecil di background tidak ikut ke-mask.
     """
-    contour = _raw_largest_contour(image)
-    if contour is None:
-        return np.zeros(image.shape[:2], dtype=np.uint8)
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    raw_mask = cv2.inRange(hsv, LOWER_FRUIT_HSV, UPPER_FRUIT_HSV)
 
-    # Jeruk secara bentuk itu cembung (convex), jadi convex hull aman
-    # dipakai untuk menghaluskan tepi mask -- tapi lihat calculate_solidity()
-    # soal kapan asumsi ini mulai tidak berlaku.
-    hull = cv2.convexHull(contour)
+    # Bersihkan noise kecil & tutup lubang kecil di dalam mask
+    cleaned = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, _MORPH_KERNEL)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, _MORPH_KERNEL)
 
+    contour = get_fruit_contour(cleaned)
     mask = np.zeros(image.shape[:2], dtype=np.uint8)
-    cv2.drawContours(mask, [hull], -1, 255, thickness=cv2.FILLED)
+    if contour is not None:
+        cv2.drawContours(mask, [contour], -1, 255, thickness=cv2.FILLED)
     return mask
 
 
-def get_fruit_contour(mask: np.ndarray):
+def get_fruit_contour(mask: np.ndarray) -> Optional[np.ndarray]:
     """
-    Helper: ambil contour tunggal dari mask hasil segment_fruit().
-    Return None kalau mask kosong (tidak ada jeruk terdeteksi).
+    Ambil kontur terbesar dari binary mask (dipakai size_estimator.py
+    untuk hitung diameter, dan calculate_solidity()/debug_segmentation()
+    di bawah). Return None kalau mask kosong / tidak ada kontur.
     """
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
@@ -110,57 +59,38 @@ def get_fruit_contour(mask: np.ndarray):
 
 def calculate_solidity(image: np.ndarray) -> float:
     """
-    Hitung solidity = luas contour MENTAH (sebelum convex hull) / luas
-    convex hull-nya, dihitung ulang dari image asli (bukan dari mask hasil
-    segment_fruit(), yang sudah di-hull dan karena itu solidity-nya akan
-    selalu ~1.0 secara trivial -- tidak mengukur apa-apa).
+    Segmentasi `image` lalu hitung solidity kontur jeruk yang ditemukan:
+    rasio luas kontur terhadap luas convex hull-nya (0.0 - 1.0).
 
-    Return 1.0 kalau tidak ada contour sama sekali (kasus "tidak ada
-    jeruk terdeteksi" itu masalah berbeda, cek lewat get_fruit_contour
-    pada mask hasil segment_fruit()).
+    Dipakai sebagai sinyal kualitas segmentasi sebelum hasil diameter/
+    warna dipakai lebih lanjut -- lihat SOLIDITY_WARNING_THRESHOLD.
+    Return 0.0 kalau tidak ada jeruk terdeteksi sama sekali.
     """
-    contour = _raw_largest_contour(image)
+    mask = segment_fruit(image)
+    contour = get_fruit_contour(mask)
     if contour is None:
-        return 1.0
-    hull = cv2.convexHull(contour)
-    hull_area = cv2.contourArea(hull)
+        return 0.0
+
+    contour_area = cv2.contourArea(contour)
+    hull_area = cv2.contourArea(cv2.convexHull(contour))
     if hull_area == 0:
-        return 1.0
-    return cv2.contourArea(contour) / hull_area
-
-
-def is_segmentation_reliable(image: np.ndarray) -> bool:
-    """Shortcut: True kalau solidity di atas ambang batas yang wajar."""
-    return calculate_solidity(image) >= SOLIDITY_WARNING_THRESHOLD
+        return 0.0
+    return contour_area / hull_area
 
 
 def debug_segmentation(image: np.ndarray, output_path: str) -> None:
     """
-    Utility debug: jalankan segment_fruit() lalu simpan foto dengan mask
-    di-overlay warna hijau + outline + info solidity, buat validasi
-    visual cepat. Tidak dipakai di alur produksi.
+    Simpan gambar overlay (kontur hijau + bounding box merah) ke
+    `output_path`, buat cek visual apakah mask segmentasi sudah pas
+    menutupi jeruk atau malah ikut kebawa background/reflection.
     """
     mask = segment_fruit(image)
     contour = get_fruit_contour(mask)
-    solidity = calculate_solidity(image)
-    reliable = solidity >= SOLIDITY_WARNING_THRESHOLD
 
     overlay = image.copy()
-    overlay[mask == 255] = (0, 255, 0)
-    blended = cv2.addWeighted(image, 0.6, overlay, 0.4, 0)
-
     if contour is not None:
-        color = (0, 0, 255) if reliable else (0, 140, 255)
-        cv2.drawContours(blended, [contour], -1, color, 8)
+        cv2.drawContours(overlay, [contour], -1, (0, 255, 0), 2)
+        x, y, w, h = cv2.boundingRect(contour)
+        cv2.rectangle(overlay, (x, y), (x + w, y + h), (0, 0, 255), 2)
 
-    label = f"solidity={solidity:.3f}"
-    if not reliable:
-        label += " (WARNING: kemungkinan reflection/shadow ikut terbaca)"
-    cv2.putText(
-        blended, label, (30, 60),
-        cv2.FONT_HERSHEY_SIMPLEX, 1.4,
-        (0, 0, 255) if not reliable else (0, 150, 0),
-        3, cv2.LINE_AA,
-    )
-
-    cv2.imwrite(output_path, blended)
+    cv2.imwrite(output_path, overlay)

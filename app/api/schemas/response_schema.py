@@ -1,15 +1,30 @@
 """
-Kontrak data yang dikembalikan backend ke ESP32 setelah proses grading.
+Kontrak response endpoint POST /grade — dikembalikan sebagai HTTP response
+ke ESP32 (dan bentuk yang sama juga dikirim ke Vapor lewat vapor_client.py).
 """
 
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, Dict
+
+
+class FactorScoreResponse(BaseModel):
+    raw_value: float
+    score: float
+    weight: float
+    weighted_score: float
 
 
 class GradeResponse(BaseModel):
-    grade: str  # "A" / "B" / "C" / "Edible" / "Reject"
-    score: float  # skor weighted mentah, sebelum dibulatkan ke grade
+    device_id: str
+    batch_id: Optional[str] = None
+    timestamp: str
+
     diameter_cm: float
     orange_percentage: float
     weight_grams: float
-    action: Optional[str] = None  # misal "sort_bin_3", buat ESP trigger aktuator
+
+    final_score: float
+    grade: int
+    factors: Dict[str, FactorScoreResponse]
+
+    image_path: Optional[str] = None

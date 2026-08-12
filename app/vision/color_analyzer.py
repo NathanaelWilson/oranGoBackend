@@ -1,76 +1,59 @@
 """
-Analisis persentase warna orange pada permukaan jeruk.
-
-Dibatasi ke area mask hasil segmentasi (dari segmentation.py) supaya
-background tidak ikut terhitung -- hanya piksel milik jeruk yang dinilai.
-
-Pendekatan: threshold hue di HSV. Dari observasi ke foto contoh, jeruk
-matang penuh punya hue sekitar 10-20 (skala OpenCV 0-179). Rentang
-ORANGE_HUE_MIN/MAX dilebarkan sedikit (5-25) untuk toleransi variasi
-warna alami dan noise kamera, tapi masih cukup sempit untuk membedakan
-dari hijau (hue ~35-85) kalau nanti perlu deteksi jeruk belum matang.
+Hitung persentase area buah yang berwarna oranye matang — dipakai sebagai
+faktor "color" dalam grading (lihat app/grading/rules.py: score_color).
 """
 
 import cv2
 import numpy as np
 
-ORANGE_HUE_MIN = 5
-ORANGE_HUE_MAX = 25
+# Rentang HSV "oranye matang" — lebih sempit dari rentang segmentasi di
+# segmentation.py (yang sengaja lebar supaya jeruk belum matang tetap
+# ke-detect sebagai objek). Di sinilah kematangan warnanya benar-benar diukur.
+LOWER_ORANGE_HSV = np.array([8, 100, 80])
+UPPER_ORANGE_HSV = np.array([28, 255, 255])
 
 
-def calculate_orange_percentage(image: np.ndarray, mask: np.ndarray) -> float:
+def calculate_orange_percentage(image: np.ndarray, fruit_mask: np.ndarray) -> float:
     """
-    Terima image asli (BGR) + mask area jeruk (dari segment_fruit),
-    kembalikan persentase piksel "orange" terhadap total piksel jeruk
-    di dalam mask (0-100).
+    Dari area buah (fruit_mask hasil segment_fruit()), hitung berapa persen
+    pixel yang termasuk rentang warna oranye matang.
 
-    Kembalikan 0.0 kalau mask kosong (tidak ada jeruk terdeteksi) --
-    pemanggil (grading_service) sebaiknya menganggap ini kasus gagal,
-    bukan skor warna 0 yang valid.
+    Return 0.0 kalau area buah kosong (mask hasil segmentasi gagal / tidak
+    ada objek terdeteksi) — supaya tidak division-by-zero dan konsisten
+    dengan skor minimum di rules.score_color().
     """
-    total_fruit_pixels = int(np.count_nonzero(mask))
-    if total_fruit_pixels == 0:
+    fruit_area = cv2.countNonZero(fruit_mask)
+    if fruit_area == 0:
         return 0.0
 
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    orange_pixel_mask = cv2.inRange(
-        hsv,
-        (ORANGE_HUE_MIN, 0, 0),
-        (ORANGE_HUE_MAX, 255, 255),
-    )
+    orange_mask = cv2.inRange(hsv, LOWER_ORANGE_HSV, UPPER_ORANGE_HSV)
 
-    # Batasi cuma ke piksel yang juga bagian dari jeruk (irisan dengan mask)
-    orange_within_fruit = cv2.bitwise_and(orange_pixel_mask, mask)
-    orange_pixels = int(np.count_nonzero(orange_within_fruit))
+    # Batasi hitungan hanya ke dalam area buah, bukan seluruh frame
+    orange_in_fruit = cv2.bitwise_and(orange_mask, orange_mask, mask=fruit_mask)
+    orange_area = cv2.countNonZero(orange_in_fruit)
 
-    return orange_pixels / total_fruit_pixels * 100
+    return (orange_area / fruit_area) * 100
 
 
-def debug_color_analysis(image: np.ndarray, mask: np.ndarray, output_path: str) -> None:
+def debug_color_analysis(image: np.ndarray, fruit_mask: np.ndarray, output_path: str) -> None:
     """
-    Utility debug: highlight piksel di dalam mask yang TIDAK terhitung
-    "orange" (misal area hijau/belum matang, bercak gelap, tangkai)
-    dengan warna biru, biar gampang dicek visual apakah ORANGE_HUE_MIN/
-    MAX perlu di-tuning.
-
-    Tidak dipakai di alur produksi -- murni alat bantu development.
+    Simpan gambar overlay ke `output_path`: area DALAM buah yang TIDAK
+    terhitung sebagai oranye matang ditandai biru transparan -- buat cek
+    visual kenapa persentase warna keluar rendah/tinggi dari yang
+    diharapkan (misal karena rentang HSV kurang pas).
     """
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    orange_pixel_mask = cv2.inRange(
-        hsv,
-        (ORANGE_HUE_MIN, 0, 0),
-        (ORANGE_HUE_MAX, 255, 255),
-    )
-    orange_within_fruit = cv2.bitwise_and(orange_pixel_mask, mask)
-    non_orange_within_fruit = cv2.bitwise_and(cv2.bitwise_not(orange_pixel_mask), mask)
+    orange_mask = cv2.inRange(hsv, LOWER_ORANGE_HSV, UPPER_ORANGE_HSV)
+    orange_in_fruit = cv2.bitwise_and(orange_mask, orange_mask, mask=fruit_mask)
+    not_orange_in_fruit = cv2.bitwise_and(fruit_mask, cv2.bitwise_not(orange_in_fruit))
+
+    blue_layer = np.zeros_like(image)
+    blue_layer[:, :] = (255, 0, 0)  # BGR: biru
+    tinted = cv2.addWeighted(image, 0.5, blue_layer, 0.5, 0)
 
     overlay = image.copy()
-    overlay[non_orange_within_fruit == 255] = (255, 0, 0)  # biru = bukan orange
-    blended = cv2.addWeighted(image, 0.5, overlay, 0.5, 0)
+    mask_bool = not_orange_in_fruit.astype(bool)
+    overlay[mask_bool] = tinted[mask_bool]
 
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if contours:
-        largest = max(contours, key=cv2.contourArea)
-        cv2.drawContours(blended, [largest], -1, (0, 0, 255), 8)
-
-    cv2.imwrite(output_path, blended)
+    cv2.imwrite(output_path, overlay)

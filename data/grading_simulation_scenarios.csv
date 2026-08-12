@@ -1,0 +1,11 @@
+scenario,diameter_cm,orange_pct,weight_grams,score_size,score_color,score_weight,final_score,grade_after,grade_before
+Ideal (semua prima),7.0,90,150,0.7143,0.9231,0.75,0.8276,2,2
+Kecil tapi matang penuh,4.0,92,50,0.0,0.9538,0.0,0.4769,5,5
+Besar+berat tapi SANGAT belum matang (hijau),7.5,15,160,0.8571,0.0,0.8333,0.4226,5,5
+Besar+berat tapi warna cukup buruk (borderline),7.5,45,160,0.8571,0.2308,0.8333,0.538,5,5
+"Ukuran & berat pas-pasan tengah, warna mid",6.0,60,120,0.4286,0.4615,0.5,0.4629,5,5
+Oversize + overweight (indikasi anomali/gemel),9.0,90,210,1.0,0.9231,1.0,0.9615,1,1
+"Diameter bagus, berat sangat ringan (indikasi kopong/kering)",7.5,80,45,0.8571,0.7692,0.0,0.5989,5,5
+"Diameter kecil, berat sangat berat (indikasi anomali ukur)",4.2,80,190,0.0,0.7692,1.0,0.6346,5,4
+Semua di titik minimum tepat,4.5,30,60,0.0,0.0,0.0,0.0,5,5
+Warna nyaris nol (kemungkinan mentah total / rusak),6.5,2,140,0.5714,0.0,0.6667,0.3095,5,5

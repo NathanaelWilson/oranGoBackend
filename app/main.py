@@ -1,27 +1,26 @@
 """
-Entry point aplikasi FastAPI.
+Entry point FastAPI.
 
-Menjalankan:
+Jalankan dengan:
     uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-
-Route yang di-register di sini hanya "pintu masuk" HTTP — logic sebenarnya
-ada di app/services/grading_service.py.
 """
 
 from fastapi import FastAPI
 
-from app.api.routes import ingest, health
+from app.api.routes import health, grade
+from app.config import settings
 
 app = FastAPI(
     title="Jeruk Grading Backend",
-    description="Backend penerima data IoT (foto + berat) untuk grading jeruk otomatis.",
+    description="Backend Python untuk sistem grading jeruk otomatis berbasis IoT",
     version="0.1.0",
 )
 
 app.include_router(health.router)
-app.include_router(ingest.router)
+app.include_router(grade.router)
 
 
-@app.get("/")
-def root():
-    return {"service": "jeruk-grading-backend", "status": "running"}
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app.main:app", host=settings.HOST, port=settings.PORT, reload=True)

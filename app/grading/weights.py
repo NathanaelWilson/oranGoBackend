@@ -7,7 +7,7 @@ perhitungan. Total bobot idealnya = 1.0.
 
 # TODO: sesuaikan nilai berdasarkan eksperimen/domain knowledge
 WEIGHTS = {
-    "size": 0.4,
-    "color": 0.4,
-    "weight": 0.2,
+    "size": 0.25,
+    "color": 0.5,
+    "weight": 0.25,
 }

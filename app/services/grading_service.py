@@ -1,110 +1,84 @@
 """
-Orchestration layer: satu-satunya tempat yang tahu urutan lengkap proses
-grading dari awal sampai akhir. Route di api/ hanya memanggil process()
-di sini, tidak berisi logic sendiri.
+Orchestration: gabungkan vision + grading + integrations jadi satu pipeline
+lengkap, dari bytes foto mentah sampai GradingResult yang sudah dikirim ke
+Vapor.
 
-Alur:
-  1. cek kualitas segmentasi (solidity) SEBELUM lanjut -- kalau rendah,
-     gagal cepat (fail fast) daripada menghasilkan ukuran yang salah
-  2. segmentasi -> mask
-  3. hitung diameter (px_per_cm dari kalibrasi statis, atau dari
-     reference_marker kalau ESP mengirimkannya di request)
-  4. hitung persentase warna orange
-  5. hitung weighted score & grade (weight_grams dari request ESP32 asli,
-     BUKAN dummy lagi -- dummy cuma dipakai di scripts/test_grader.py)
-  6. bentuk & kembalikan GradingResult
-
-Penyimpanan foto mentah & pengiriman ke Vapor/ESP32 balik SENGAJA belum
-dipanggil di sini -- itu langkah integrasi terpisah setelah kontrak API
-Vapor disepakati. Lihat komentar TODO di bagian bawah process().
+Ini satu-satunya fungsi yang dipanggil route /grade (app/api/routes/grade.py)
+— route sendiri tidak tahu detail vision/grading, cuma urus HTTP layer.
 """
 
+import cv2
+import numpy as np
+from typing import Optional
+
 from app.config import settings
-from app.models.fruit_data import FruitData
-from app.models.grading_result import GradingResult
-from app.vision.segmentation import (
-    segment_fruit,
-    get_fruit_contour,
-    calculate_solidity,
-    SOLIDITY_WARNING_THRESHOLD,
-)
+from app.vision.preprocessing import preprocess_image
+from app.vision.segmentation import segment_fruit
+from app.vision.measurements import calculate_diameter_cm
 from app.vision.color_analyzer import calculate_orange_percentage
-from app.vision.size_estimator import estimate_diameter_cm
-from app.vision.calibration import calibrate_from_reference
-from app.grading.grader import grade_fruit
+from app.grading.grader import calculate_grade
+from app.storage.image_store import save_raw_image
+from app.integrations.vapor_client import send_grading_result
+from app.models.grading_result import GradingResult
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 
-class NoFruitDetectedError(Exception):
-    """Tidak ada jeruk yang terdeteksi sama sekali di foto."""
-
-
-class LowSegmentationQualityError(Exception):
+async def process_grading(
+    image_bytes: bytes,
+    device_id: str,
+    batch_id: Optional[str],
+    timestamp: str,
+    weight_grams: float,
+    reference_marker_diameter_cm: Optional[float] = None,
+) -> GradingResult:
     """
-    Segmentasi menghasilkan sesuatu, tapi bentuknya mencurigakan (solidity
-    rendah) -- indikasi kuat reflection/shadow ikut terbaca (lihat
-    app.vision.segmentation). Lebih baik ditolak di sini daripada
-    menghasilkan grade yang salah dari ukuran yang salah.
+    Jalankan pipeline penuh satu sesi grading:
+
+    1. Simpan foto mentah (opsional, untuk audit/debug)
+    2. Decode bytes -> np.ndarray (cv2.imdecode)
+    3. Preprocessing (resize, denoise, koreksi cahaya)
+    4. Segmentasi buah dari background
+    5. Ukur diameter (cm) & hitung %warna oranye dari hasil segmentasi
+    6. Weighted scoring -> grade 1-5 (app/grading/grader.py)
+    7. Kirim hasil ke Vapor (kegagalan di sini tidak menggagalkan pipeline —
+       ESP32 tetap harus dapat hasilnya lewat response HTTP)
     """
+    image_path = save_raw_image(image_bytes, device_id)
 
-    def __init__(self, solidity: float):
-        self.solidity = solidity
-        super().__init__(f"Solidity segmentasi rendah: {solidity:.3f}")
+    np_arr = np.frombuffer(image_bytes, dtype=np.uint8)
+    raw_image = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+    if raw_image is None:
+        raise ValueError("Gagal decode foto — pastikan format JPEG/PNG valid")
 
+    processed = preprocess_image(raw_image)
+    mask = segment_fruit(processed)
 
-async def process(fruit_data: FruitData) -> GradingResult:
-    solidity = calculate_solidity(fruit_data.image)
-    if solidity < SOLIDITY_WARNING_THRESHOLD:
-        logger.warning(
-            f"[{fruit_data.device_id}] Solidity rendah ({solidity:.3f}), "
-            "menolak foto ini -- kemungkinan reflection/shadow ikut terbaca."
-        )
-        raise LowSegmentationQualityError(solidity)
+    diameter_cm = calculate_diameter_cm(
+        mask,
+        px_per_cm=settings.PX_PER_CM,
+        reference_marker_diameter_cm=reference_marker_diameter_cm,
+    )
+    orange_percentage = calculate_orange_percentage(processed, mask)
 
-    mask = segment_fruit(fruit_data.image)
-    contour = get_fruit_contour(mask)
-    if contour is None:
-        logger.warning(f"[{fruit_data.device_id}] Tidak ada jeruk terdeteksi di foto.")
-        raise NoFruitDetectedError("Tidak ada jeruk terdeteksi di foto ini")
-
-    if fruit_data.reference_marker_diameter_cm:
-        px_per_cm = calibrate_from_reference(mask, fruit_data.reference_marker_diameter_cm)
-    else:
-        px_per_cm = settings.PX_PER_CM
-
-    diameter_cm = estimate_diameter_cm(mask, px_per_cm)
-    orange_percentage = calculate_orange_percentage(fruit_data.image, mask)
-
-    # weight_grams di sini adalah data ASLI dari load cell (lewat ESP32),
-    # bukan dummy -- dummy cuma dipakai di scripts/test_grader.py untuk
-    # testing sebelum hardware siap.
-    grading = grade_fruit(diameter_cm, orange_percentage, fruit_data.weight_grams)
-
-    result = GradingResult(
-        device_id=fruit_data.device_id,
-        batch_id=fruit_data.batch_id,
-        timestamp=fruit_data.timestamp,
-        diameter_cm=grading["diameter_cm"],
-        orange_percentage=grading["orange_percentage"],
-        weight_grams=grading["weight_grams"],
-        score=grading["score"],
-        grade=grading["grade"],
+    result = calculate_grade(
+        device_id=device_id,
+        batch_id=batch_id,
+        timestamp=timestamp,
+        diameter_cm=diameter_cm,
+        orange_percentage=orange_percentage,
+        weight_grams=weight_grams,
+        image_path=image_path,
     )
 
     logger.info(
-        f"[{fruit_data.device_id}] Grading selesai: grade={result.grade} "
-        f"score={result.score} diameter={result.diameter_cm}cm "
-        f"orange={result.orange_percentage}% berat={result.weight_grams}g"
+        "Grading selesai: device=%s grade=%s final_score=%.4f diameter=%.2fcm warna=%.1f%%",
+        device_id, result.grade, result.final_score, diameter_cm, orange_percentage,
     )
 
-    # TODO: simpan foto mentah lewat app.storage.image_store kalau
-    #       settings.SAVE_RAW_IMAGES -- untuk audit/debug
-    # TODO: kirim result ke Vapor lewat app.integrations.vapor_client --
-    #       nanti setelah kontrak API Vapor (endpoint, format, auth)
-    #       disepakati
-    # TODO: kirim balik ke ESP32 lewat app.integrations.esp_client kalau
-    #       settings.ESP_CALLBACK_ENABLED (untuk trigger aktuator sortir)
+    sent = await send_grading_result(result)
+    if not sent:
+        logger.warning("Hasil grading device=%s belum tersimpan di Vapor", device_id)
 
     return result
