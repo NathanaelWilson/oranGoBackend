@@ -46,8 +46,8 @@ def score_color(orange_percentage: float) -> float:
 # =====================================================================
 # WEIGHT — berat hasil timbangan load cell (gram)
 # =====================================================================
-WEIGHT_MIN_G = 60.0    # <= ini dianggap skor 0.0
-WEIGHT_MAX_G = 180.0   # >= ini dianggap skor 1.0
+WEIGHT_MIN_G = 50.0    # <= ini dianggap skor 0.0
+WEIGHT_MAX_G = 150.0   # >= ini dianggap skor 1.0
 
 def score_weight(weight_grams: float) -> float:
     """Normalisasi berat (gram) ke skor 0.0 - 1.0, interpolasi linear."""

@@ -25,11 +25,11 @@ _MORPH_KERNEL = np.ones((5, 5), np.uint8)
 SOLIDITY_WARNING_THRESHOLD = 0.90
 
 
-def segment_fruit(image: np.ndarray) -> np.ndarray:
+def _find_raw_fruit_contour(image: np.ndarray) -> Optional[np.ndarray]:
     """
-    Kembalikan binary mask (nilai 0/255) berukuran sama dengan `image`,
-    berisi area buah utama saja (kontur terbesar yang lolos threshold
-    warna) — supaya noise kecil di background tidak ikut ke-mask.
+    Kontur mentah dari threshold warna saja (belum di-hull) -- dipakai
+    baik oleh segment_fruit() maupun calculate_solidity(), supaya sinyal
+    solidity tetap dihitung dari bentuk asli sebelum "diperbaiki" hull.
     """
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     raw_mask = cv2.inRange(hsv, LOWER_FRUIT_HSV, UPPER_FRUIT_HSV)
@@ -38,10 +38,27 @@ def segment_fruit(image: np.ndarray) -> np.ndarray:
     cleaned = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, _MORPH_KERNEL)
     cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, _MORPH_KERNEL)
 
-    contour = get_fruit_contour(cleaned)
+    return get_fruit_contour(cleaned)
+
+
+def segment_fruit(image: np.ndarray) -> np.ndarray:
+    """
+    Kembalikan binary mask (nilai 0/255) berukuran sama dengan `image`,
+    berisi area buah utama saja.
+
+    Mask diisi dari convex hull kontur warna (bukan kontur mentah): kulit
+    jeruk yang kena blush/busuk (coklat, hitam, dll) sering di luar
+    rentang HSV di atas, bikin "notch" cekung di pinggir kontur mentah.
+    Karena jeruk asli bentuknya cembung/bulat, notch itu ditutup pakai
+    convex hull -- supaya area blush tetap terhitung sebagai bagian buah
+    (lalu ditandai "bukan oranye matang" oleh color_analyzer.py), bukan
+    malah hilang dari mask sama sekali dan tidak terhitung sebagai cacat.
+    """
+    contour = _find_raw_fruit_contour(image)
     mask = np.zeros(image.shape[:2], dtype=np.uint8)
     if contour is not None:
-        cv2.drawContours(mask, [contour], -1, 255, thickness=cv2.FILLED)
+        hull = cv2.convexHull(contour)
+        cv2.drawContours(mask, [hull], -1, 255, thickness=cv2.FILLED)
     return mask
 
 
@@ -59,15 +76,21 @@ def get_fruit_contour(mask: np.ndarray) -> Optional[np.ndarray]:
 
 def calculate_solidity(image: np.ndarray) -> float:
     """
-    Segmentasi `image` lalu hitung solidity kontur jeruk yang ditemukan:
-    rasio luas kontur terhadap luas convex hull-nya (0.0 - 1.0).
+    Hitung solidity kontur jeruk yang ditemukan: rasio luas kontur
+    mentah (sebelum di-hull) terhadap luas convex hull-nya (0.0 - 1.0).
 
-    Dipakai sebagai sinyal kualitas segmentasi sebelum hasil diameter/
-    warna dipakai lebih lanjut -- lihat SOLIDITY_WARNING_THRESHOLD.
+    Sengaja pakai kontur mentah (bukan output segment_fruit(), yang
+    sudah di-hull dan solidity-nya jadi selalu ~1.0) -- supaya tetap
+    jadi sinyal kualitas segmentasi yang berarti sebelum hasil diameter/
+    warna dipakai lebih lanjut. Lihat SOLIDITY_WARNING_THRESHOLD.
     Return 0.0 kalau tidak ada jeruk terdeteksi sama sekali.
+
+    Catatan: notch akibat blush/cacat warna (lihat segment_fruit()) juga
+    akan menurunkan solidity di sini -- ini disengaja, karena blush yang
+    luas memang tanda kualitas kulit yang perlu diperhatikan, bukan cuma
+    reflection/shadow.
     """
-    mask = segment_fruit(image)
-    contour = get_fruit_contour(mask)
+    contour = _find_raw_fruit_contour(image)
     if contour is None:
         return 0.0
 
