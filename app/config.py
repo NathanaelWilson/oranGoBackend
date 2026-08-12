@@ -27,6 +27,11 @@ class Settings:
     # --- ESP32 feedback (opsional, untuk trigger aktuator sortir) ---
     ESP_CALLBACK_ENABLED: bool = os.getenv("ESP_CALLBACK_ENABLED", "false").lower() == "true"
 
+    # --- Device default ---
+    # ESP32-CAM sekarang cuma kirim foto+berat (lihat POST /upload), tidak
+    # ada device_id di payload-nya -- jadi device_id di-set di sini.
+    DEFAULT_DEVICE_ID: str = os.getenv("DEFAULT_DEVICE_ID", "esp32cam-01")
+
     # --- Kalibrasi kamera (px ke cm) ---
     # TODO: sesuaikan dengan hasil scripts/calibrate_camera.py
     PX_PER_CM: float = float(os.getenv("CAMERA_CALIBRATION_PX_PER_CM", "38.5"))
