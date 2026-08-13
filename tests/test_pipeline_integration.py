@@ -23,7 +23,8 @@ async def test_process_grading_end_to_end():
         image_bytes = f.read()
 
     result = await process_grading(
-        image_bytes=image_bytes,
+        image_bytes_1=image_bytes,
+        image_bytes_2=image_bytes,
         device_id="esp32-integration-test",
         batch_id=None,
         timestamp="2026-08-11T10:00:00Z",

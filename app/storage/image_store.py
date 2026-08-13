@@ -10,10 +10,13 @@ from datetime import datetime, timezone
 from app.config import settings
 
 
-def save_raw_image(image_bytes: bytes, device_id: str) -> str:
+def save_raw_image(image_bytes: bytes, device_id: str, suffix: str = "") -> str:
     """
     Simpan foto mentah ke settings.RAW_IMAGE_DIR, kembalikan path file-nya.
     Return "" kalau SAVE_RAW_IMAGES=false (tidak menyimpan apa-apa).
+
+    `suffix` opsional buat bedain nama file kalau ada beberapa foto per sesi
+    grading (misal "side1"/"side2" untuk 2 foto sisi buah yang sama).
     """
     if not settings.SAVE_RAW_IMAGES:
         return ""
@@ -22,7 +25,8 @@ def save_raw_image(image_bytes: bytes, device_id: str) -> str:
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     safe_device_id = "".join(c for c in device_id if c.isalnum() or c in ("-", "_")) or "unknown"
-    filename = f"{timestamp}_{safe_device_id}.jpg"
+    safe_suffix = f"_{suffix}" if suffix else ""
+    filename = f"{timestamp}_{safe_device_id}{safe_suffix}.jpg"
     path = os.path.join(settings.RAW_IMAGE_DIR, filename)
 
     with open(path, "wb") as f:

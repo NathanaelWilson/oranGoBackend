@@ -8,7 +8,7 @@ cara penggabungannya (misal ganti dari weighted-average ke pendekatan lain),
 cukup ubah di sini tanpa sentuh rules.py atau weights.py.
 """
 
-from typing import Optional
+from typing import List, Optional
 
 from app.grading.weights import WEIGHTS
 from app.grading import rules
@@ -77,7 +77,7 @@ def calculate_grade(
     diameter_cm: float,
     orange_percentage: float,
     weight_grams: float,
-    image_path: Optional[str] = None,
+    image_paths: Optional[List[str]] = None,
 ) -> GradingResult:
     """
     Hitung grade akhir dari tiga nilai mentah hasil vision + input berat,
@@ -104,7 +104,7 @@ def calculate_grade(
         factor_scores=factor_scores,
         final_score=final_score,
         grade=grade,
-        image_path=image_path,
+        image_paths=image_paths or [],
     )
 
 

@@ -4,7 +4,7 @@ ke ESP32 (dan bentuk yang sama juga dikirim ke Vapor lewat vapor_client.py).
 """
 
 from pydantic import BaseModel
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 
 
 class FactorScoreResponse(BaseModel):
@@ -27,4 +27,4 @@ class GradeResponse(BaseModel):
     grade: int
     factors: Dict[str, FactorScoreResponse]
 
-    image_path: Optional[str] = None
+    image_paths: List[str] = []

@@ -1,12 +1,12 @@
 """
-Endpoint utama: terima foto + berat dari ESP32-CAM, jalankan pipeline
-grading penuh (services/grading_service.py), kembalikan hasilnya.
+Endpoint utama: terima 2 foto (2 sisi buah) + berat dari ESP32-CAM, jalankan
+pipeline grading penuh (services/grading_service.py), kembalikan hasilnya.
 
 Kontrak ini mengikuti apa yang benar-benar dikirim firmware ESP32-CAM
-(HTTPClient POST multipart, field "image" + field "weight" polos) --
-bukan JSON metadata seperti desain awal. device_id/timestamp tidak ada
-di payload, jadi diisi otomatis (settings.DEFAULT_DEVICE_ID + waktu
-server saat request diterima).
+(HTTPClient POST multipart manual, field "image1" + "image2" + field
+"weight" polos) -- bukan JSON metadata seperti desain awal. device_id/
+timestamp tidak ada di payload, jadi diisi otomatis
+(settings.DEFAULT_DEVICE_ID + waktu server saat request diterima).
 """
 
 from datetime import datetime, timezone
@@ -23,18 +23,21 @@ logger = get_logger(__name__)
 
 @router.post("/upload", response_model=GradeResponse)
 async def grade_fruit(
-    image: UploadFile = File(..., description="Foto jeruk (JPEG/PNG)"),
+    image1: UploadFile = File(..., description="Foto jeruk sisi 1 (JPEG/PNG)"),
+    image2: UploadFile = File(..., description="Foto jeruk sisi 2 (JPEG/PNG)"),
     weight: float = Form(..., description="Berat jeruk dalam gram"),
 ):
-    image_bytes = await image.read()
-    if not image_bytes:
+    image_bytes_1 = await image1.read()
+    image_bytes_2 = await image2.read()
+    if not image_bytes_1 or not image_bytes_2:
         raise HTTPException(status_code=400, detail="File foto kosong")
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     try:
         result = await process_grading(
-            image_bytes=image_bytes,
+            image_bytes_1=image_bytes_1,
+            image_bytes_2=image_bytes_2,
             device_id=settings.DEFAULT_DEVICE_ID,
             batch_id=None,
             timestamp=timestamp,

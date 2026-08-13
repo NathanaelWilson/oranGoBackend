@@ -3,8 +3,8 @@ Struktur data hasil akhir grading — dikirim ke Vapor, ESP32 (opsional),
 dan dipakai sebagai response endpoint /grade.
 """
 
-from dataclasses import dataclass
-from typing import Optional, Dict
+from dataclasses import dataclass, field
+from typing import Optional, Dict, List
 
 
 @dataclass
@@ -31,7 +31,7 @@ class GradingResult:
     final_score: float   # total weighted_score semua faktor, 0.0 - 1.0
     grade: int             # 1 (terbaik) - 5 (terendah)
 
-    image_path: Optional[str] = None  # path foto mentah tersimpan lokal, kalau ada
+    image_paths: List[str] = field(default_factory=list)  # path 2 foto mentah tersimpan lokal (side1/side2), kalau ada
 
     def to_dict(self) -> dict:
         """Serialisasi ke dict polos — dipakai untuk kirim ke Vapor/ESP32 & response API."""
@@ -53,5 +53,5 @@ class GradingResult:
                 }
                 for name, fs in self.factor_scores.items()
             },
-            "image_path": self.image_path,
+            "image_paths": self.image_paths,
         }

@@ -1,42 +1,42 @@
 """
-Kirim hasil grading balik ke ESP32 — dipakai kalau ESP32 perlu tahu hasilnya
-secara aktif, misal buat trigger aktuator sortir fisik ke bin yang sesuai.
+Kirim grade ke ESP32-C6 — device ini pegang LED indikator grade (lihat
+handleSetGrade() di firmware C6, endpoint POST /set-grade), dipakai buat
+kasih sinyal fisik grade berapa yang baru saja diproses.
 
-Catatan: kalau ESP32 cuma perlu terima response HTTP langsung dari request
-awal (synchronous), modul ini mungkin tidak diperlukan — cukup return lewat
-response_schema di route /grade. Modul ini relevan kalau ada skenario
-callback terpisah (misal ESP tidak menunggu response, backend yang inisiasi
-balik).
+Beda dengan vapor_client.py: modul ini SENGAJA cuma kirim angka grade-nya
+saja (bukan seluruh GradingResult) — ESP32-C6 cuma butuh tahu grade buat
+nyalain LED yang sesuai, data lengkap (diameter, warna, berat, dst) sudah
+cukup dikirim ke Vapor buat disimpan ke DB.
 """
 
 import httpx
 from app.config import settings
 from app.models.grading_result import GradingResult
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 
-async def notify_esp(esp_ip: str, result: GradingResult) -> bool:
+async def notify_esp(result: GradingResult) -> bool:
     """
-    POST hasil grading ke endpoint callback di firmware ESP32
-    (POST http://{esp_ip}/grading-callback, body JSON = GradingResult.to_dict()).
+    POST {"grade": <1-5>} ke http://{settings.ESP_C6_URL}/set-grade.
 
-    Return False (bukan raise) kalau ESP tidak merespon/gagal — device
-    fisik mungkin sudah pindah state, ini tidak boleh menggagalkan
-    response utama ke caller (grading_service sudah balas ke request asal
-    lewat response HTTP /grade, callback ini murni tambahan opsional).
-
-    TODO: sesuaikan path endpoint di atas kalau firmware ESP32 pakai
-    path/skema payload yang berbeda.
+    Return False (bukan raise) kalau ESP_CALLBACK_ENABLED mati, URL belum
+    diisi, atau device tidak merespon/gagal — kegagalan di sini tidak
+    boleh menggagalkan response utama ke ESP32-CAM ataupun pengiriman ke
+    Vapor (lihat grading_service.process_grading).
     """
-    if not settings.ESP_CALLBACK_ENABLED:
+    if not settings.ESP_CALLBACK_ENABLED or not settings.ESP_C6_URL:
         return False
 
     try:
         async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
             response = await client.post(
-                f"http://{esp_ip}/grading-callback",
-                json=result.to_dict(),
+                f"{settings.ESP_C6_URL}/set-grade",
+                json={"grade": result.grade},
             )
             response.raise_for_status()
             return True
-    except httpx.HTTPError:
+    except httpx.HTTPError as e:
+        logger.error("Gagal kirim grade ke ESP32-C6: %s", e)
         return False

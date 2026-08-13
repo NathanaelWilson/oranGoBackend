@@ -63,6 +63,14 @@ def score_weight(weight_grams: float) -> float:
 # =====================================================================
 # Urutan dari threshold tertinggi ke terendah. Grade 1 = kualitas terbaik.
 # Diurutkan sebagai (batas_bawah_inklusif, grade).
+# GRADE_BOUNDARIES = [
+#     (0.90, 1),
+#     (0.75, 2),
+#     (0.65, 3),
+#     (0.60, 4),
+#     (0.00, 5),
+# ]
+
 GRADE_BOUNDARIES = [
     (0.90, 1),
     (0.75, 2),

@@ -24,8 +24,10 @@ class Settings:
     VAPOR_API_URL: str = os.getenv("VAPOR_API_URL", "http://localhost:8080/api")
     VAPOR_API_KEY: str = os.getenv("VAPOR_API_KEY", "")
 
-    # --- ESP32 feedback (opsional, untuk trigger aktuator sortir) ---
+    # --- ESP32-C6 feedback (opsional, kirim grade untuk nyalain LED indikator) ---
     ESP_CALLBACK_ENABLED: bool = os.getenv("ESP_CALLBACK_ENABLED", "false").lower() == "true"
+    # Contoh: http://172.20.10.5 (tanpa trailing slash, tanpa path /set-grade)
+    ESP_C6_URL: str = os.getenv("ESP_C6_URL", "")
 
     # --- Device default ---
     # ESP32-CAM sekarang cuma kirim foto+berat (lihat POST /upload), tidak

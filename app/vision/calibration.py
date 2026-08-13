@@ -25,7 +25,14 @@ nanti ternyata jarak kamera ke jeruk tidak konsisten di rig fisiknya.
 import cv2
 import numpy as np
 
-from app.vision.size_estimator import calculate_diameter_px
+# PENTING: pakai measurements.py (min-enclosing-circle), BUKAN
+# size_estimator.py (equivalent-diameter) -- ini yang benar-benar dipakai
+# app.services.grading_service.process_grading() di produksi lewat
+# calculate_diameter_cm(). Kalibrasi harus pakai metode ukur yang SAMA
+# dengan yang dipakai saat grading, kalau tidak PX_PER_CM yang dihasilkan
+# tidak valid untuk foto produksi (lihat 04-Research/Grading Algorithm
+# Simulation.md / diskusi kalibrasi 2026-08-13 di Obsidian vault).
+from app.vision.measurements import calculate_diameter_px
 
 
 def calibrate_px_per_cm(mask: np.ndarray, known_diameter_cm: float) -> float:
