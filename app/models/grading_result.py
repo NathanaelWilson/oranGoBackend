@@ -20,7 +20,11 @@ class FactorScore:
 @dataclass
 class GradingResult:
     device_id: str
-    batch_id: Optional[str]
+    # int -- FK ke tabel `batch` di Vapor (lihat ERD_OranGo.svg), bukan
+    # string bebas. None kalau Vapor gagal dihubungi / belum ada batch aktif
+    # (lihat app.services.batch_state.get_active_batch_id -- di-set lewat
+    # POST /batch/activate saat operator klik Start di iPad).
+    batch_id: Optional[int]
     timestamp: str
 
     diameter_cm: float
@@ -33,8 +37,23 @@ class GradingResult:
 
     image_paths: List[str] = field(default_factory=list)  # path 2 foto mentah tersimpan lokal (side1/side2), kalau ada
 
+    # Hasil calculate_solidity() (app.vision.segmentation) -- dipetakan ke
+    # kolom `bentuk_wajar` (boolean) di tabel hasil_sortir Vapor. None kalau
+    # belum dihitung (misal dipanggil lewat grade_fruit() versi ringkas).
+    shape_normal: Optional[bool] = None
+
     def to_dict(self) -> dict:
-        """Serialisasi ke dict polos — dipakai untuk kirim ke Vapor/ESP32 & response API."""
+        """
+        Serialisasi ke dict polos, skema INTERNAL (bukan skema Vapor) --
+        dipakai untuk response HTTP ke ESP32-CAM (lewat GradeResponse) dan
+        debugging/logging. Field lebih kaya dari yang dikirim ke Vapor
+        (termasuk breakdown `factors` yang tidak ada kolomnya di
+        hasil_sortir).
+
+        Untuk payload yang benar-benar dikirim ke Vapor, lihat
+        vapor_client.send_grading_result() -- itu bikin dict sendiri sesuai
+        skema tabel `hasil_sortir` (ERD_OranGo.svg), BUKAN reuse method ini.
+        """
         return {
             "device_id": self.device_id,
             "batch_id": self.batch_id,
@@ -54,4 +73,5 @@ class GradingResult:
                 for name, fs in self.factor_scores.items()
             },
             "image_paths": self.image_paths,
+            "shape_normal": self.shape_normal,
         }

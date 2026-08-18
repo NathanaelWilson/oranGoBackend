@@ -7,7 +7,7 @@ Jalankan dengan:
 
 from fastapi import FastAPI
 
-from app.api.routes import health, grade
+from app.api.routes import health, grade, batch
 from app.config import settings
 
 app = FastAPI(
@@ -18,6 +18,7 @@ app = FastAPI(
 
 app.include_router(health.router)
 app.include_router(grade.router)
+app.include_router(batch.router)
 
 
 if __name__ == "__main__":

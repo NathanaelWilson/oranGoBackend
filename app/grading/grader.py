@@ -13,6 +13,7 @@ from typing import List, Optional
 from app.grading.weights import WEIGHTS
 from app.grading import rules
 from app.models.grading_result import FactorScore, GradingResult
+from app.models.threshold_config import ThresholdConfig
 
 # Validasi cepat: total bobot idealnya 1.0 supaya final_score tetap di
 # rentang 0.0 - 1.0 dan konsisten dengan GRADE_BOUNDARIES di rules.py.
@@ -29,7 +30,12 @@ _SCORE_FUNCTIONS = {
 }
 
 
-def _score_and_grade(diameter_cm: float, orange_percentage: float, weight_grams: float):
+def _score_and_grade(
+    diameter_cm: float,
+    orange_percentage: float,
+    weight_grams: float,
+    thresholds: Optional[ThresholdConfig] = None,
+):
     """
     Inti perhitungan (dipakai calculate_grade() & grade_fruit() di bawah):
     normalisasi tiap faktor -> kali bobot -> jumlahkan -> petakan ke grade,
@@ -37,6 +43,12 @@ def _score_and_grade(diameter_cm: float, orange_percentage: float, weight_grams:
     buruk tidak bisa "disembunyikan" oleh dua faktor lain yang bagus (lihat
     rules.cap_grade_from_weakest_factor dan Obsidian:
     04-Research/Grading Algorithm Simulation.md).
+
+    `thresholds` opsional: kalau diisi (ThresholdConfig, biasanya hasil fetch
+    dari Vapor, dicache di app.services.batch_state), batas min/max
+    per faktor dari situ dipakai menggantikan konstanta modul rules.py.
+    Kalau None, fallback ke konstanta lokal (perilaku sama seperti sebelum
+    ThresholdConfig ada).
     Return (factor_scores: Dict[str, FactorScore], final_score, grade).
     """
     raw_values = {
@@ -45,12 +57,23 @@ def _score_and_grade(diameter_cm: float, orange_percentage: float, weight_grams:
         "weight": weight_grams,
     }
 
+    # Kwargs (min_*/max_*) per faktor buat di-pass ke score_size/score_color/
+    # score_weight -- kosong (pakai default konstanta rules.py) kalau
+    # thresholds tidak diisi.
+    bounds_kwargs = {"size": {}, "color": {}, "weight": {}}
+    if thresholds is not None:
+        bounds_kwargs = {
+            "size": {"min_cm": thresholds.size_min_cm, "max_cm": thresholds.size_max_cm},
+            "color": {"min_pct": thresholds.color_min_pct, "max_pct": thresholds.color_max_pct},
+            "weight": {"min_g": thresholds.weight_min_g, "max_g": thresholds.weight_max_g},
+        }
+
     factor_scores = {}
     final_score = 0.0
 
     for factor, raw_value in raw_values.items():
         weight = WEIGHTS[factor]
-        score = _SCORE_FUNCTIONS[factor](raw_value)
+        score = _SCORE_FUNCTIONS[factor](raw_value, **bounds_kwargs[factor])
         weighted_score = score * weight
 
         factor_scores[factor] = FactorScore(
@@ -72,12 +95,14 @@ def _score_and_grade(diameter_cm: float, orange_percentage: float, weight_grams:
 
 def calculate_grade(
     device_id: str,
-    batch_id: Optional[str],
+    batch_id: Optional[int],
     timestamp: str,
     diameter_cm: float,
     orange_percentage: float,
     weight_grams: float,
     image_paths: Optional[List[str]] = None,
+    thresholds: Optional[ThresholdConfig] = None,
+    shape_normal: Optional[bool] = None,
 ) -> GradingResult:
     """
     Hitung grade akhir dari tiga nilai mentah hasil vision + input berat,
@@ -86,12 +111,19 @@ def calculate_grade(
 
     Alur:
     1. Tiap faktor dinormalisasi ke skor 0.0-1.0 lewat fungsi di rules.py
+       (atau `thresholds` kalau diisi -- lihat _score_and_grade())
     2. Skor dikali bobotnya masing-masing (weights.py) -> weighted_score
     3. Semua weighted_score dijumlah -> final_score (0.0-1.0)
     4. final_score dipetakan ke grade 1-5 lewat rules.score_to_grade()
+
+    `batch_id` sekarang int (FK ke tabel `batch` di Vapor, ERD_OranGo) --
+    bukan string bebas seperti sebelumnya.
+    `shape_normal` -- hasil cek bentuk (lihat app.vision.segmentation.
+    calculate_solidity() di grading_service.py), dipetakan ke `bentuk_wajar`
+    saat dikirim ke Vapor (vapor_client.send_grading_result).
     """
     factor_scores, final_score, grade = _score_and_grade(
-        diameter_cm, orange_percentage, weight_grams
+        diameter_cm, orange_percentage, weight_grams, thresholds=thresholds
     )
 
     return GradingResult(
@@ -105,10 +137,16 @@ def calculate_grade(
         final_score=final_score,
         grade=grade,
         image_paths=image_paths or [],
+        shape_normal=shape_normal,
     )
 
 
-def grade_fruit(diameter_cm: float, orange_percentage: float, weight_grams: float) -> dict:
+def grade_fruit(
+    diameter_cm: float,
+    orange_percentage: float,
+    weight_grams: float,
+    thresholds: Optional[ThresholdConfig] = None,
+) -> dict:
     """
     Versi ringkas untuk testing manual/script (misal scripts/test_grader.py)
     -- cukup 3 angka mentah, tanpa perlu device_id/timestamp/batch_id kayak
@@ -117,7 +155,7 @@ def grade_fruit(diameter_cm: float, orange_percentage: float, weight_grams: floa
     Return dict: {"score": final_score, "grade": grade, "factors": {...}}
     """
     factor_scores, final_score, grade = _score_and_grade(
-        diameter_cm, orange_percentage, weight_grams
+        diameter_cm, orange_percentage, weight_grams, thresholds=thresholds
     )
     return {
         "score": round(final_score, 4),

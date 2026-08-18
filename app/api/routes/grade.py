@@ -39,7 +39,6 @@ async def grade_fruit(
             image_bytes_1=image_bytes_1,
             image_bytes_2=image_bytes_2,
             device_id=settings.DEFAULT_DEVICE_ID,
-            batch_id=None,
             timestamp=timestamp,
             weight_grams=weight,
             reference_marker_diameter_cm=None,

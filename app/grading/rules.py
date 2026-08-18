@@ -18,13 +18,19 @@ SIZE_MIN_CM = 4.5   # <= ini dianggap skor 0.0 (terlalu kecil)
 SIZE_MAX_CM = 8.0   # >= ini dianggap skor 1.0 (ukuran maksimal/prima)
 
 
-def score_size(diameter_cm: float) -> float:
-    """Normalisasi diameter (cm) ke skor 0.0 - 1.0, interpolasi linear."""
-    if diameter_cm <= SIZE_MIN_CM:
+def score_size(diameter_cm: float, min_cm: float = SIZE_MIN_CM, max_cm: float = SIZE_MAX_CM) -> float:
+    """
+    Normalisasi diameter (cm) ke skor 0.0 - 1.0, interpolasi linear.
+
+    min_cm/max_cm default ke konstanta modul (SIZE_MIN_CM/SIZE_MAX_CM), tapi
+    bisa di-override per-panggilan -- dipakai grader.py kalau ada
+    ThresholdConfig aktif dari Vapor (lihat app/models/threshold_config.py).
+    """
+    if diameter_cm <= min_cm:
         return 0.0
-    if diameter_cm >= SIZE_MAX_CM:
+    if diameter_cm >= max_cm:
         return 1.0
-    return (diameter_cm - SIZE_MIN_CM) / (SIZE_MAX_CM - SIZE_MIN_CM)
+    return (diameter_cm - min_cm) / (max_cm - min_cm)
 
 
 # =====================================================================
@@ -34,13 +40,20 @@ COLOR_MIN_PCT = 30.0   # <= ini dianggap skor 0.0 (masih hijau/belum matang)
 COLOR_MAX_PCT = 95.0   # >= ini dianggap skor 1.0 (matang penuh)
 
 
-def score_color(orange_percentage: float) -> float:
-    """Normalisasi %warna oranye ke skor 0.0 - 1.0, interpolasi linear."""
-    if orange_percentage <= COLOR_MIN_PCT:
+def score_color(orange_percentage: float, min_pct: float = COLOR_MIN_PCT, max_pct: float = COLOR_MAX_PCT) -> float:
+    """
+    Normalisasi %warna oranye ke skor 0.0 - 1.0, interpolasi linear.
+
+    min_pct/max_pct default ke konstanta modul, bisa di-override sama seperti
+    score_size() -- lihat catatan di situ. CATATAN: aturan_threshold di Vapor
+    cuma nyimpen SATU nilai warna_oranye (bukan pasangan min/max) -- lihat
+    ThresholdConfig.from_vapor_response() soal bagaimana ini dipetakan.
+    """
+    if orange_percentage <= min_pct:
         return 0.0
-    if orange_percentage >= COLOR_MAX_PCT:
+    if orange_percentage >= max_pct:
         return 1.0
-    return (orange_percentage - COLOR_MIN_PCT) / (COLOR_MAX_PCT - COLOR_MIN_PCT)
+    return (orange_percentage - min_pct) / (max_pct - min_pct)
 
 
 # =====================================================================
@@ -49,13 +62,18 @@ def score_color(orange_percentage: float) -> float:
 WEIGHT_MIN_G = 50.0    # <= ini dianggap skor 0.0
 WEIGHT_MAX_G = 150.0   # >= ini dianggap skor 1.0
 
-def score_weight(weight_grams: float) -> float:
-    """Normalisasi berat (gram) ke skor 0.0 - 1.0, interpolasi linear."""
-    if weight_grams <= WEIGHT_MIN_G:
+def score_weight(weight_grams: float, min_g: float = WEIGHT_MIN_G, max_g: float = WEIGHT_MAX_G) -> float:
+    """
+    Normalisasi berat (gram) ke skor 0.0 - 1.0, interpolasi linear.
+
+    min_g/max_g default ke konstanta modul, bisa di-override sama seperti
+    score_size().
+    """
+    if weight_grams <= min_g:
         return 0.0
-    if weight_grams >= WEIGHT_MAX_G:
+    if weight_grams >= max_g:
         return 1.0
-    return (weight_grams - WEIGHT_MIN_G) / (WEIGHT_MAX_G - WEIGHT_MIN_G)
+    return (weight_grams - min_g) / (max_g - min_g)
 
 
 # =====================================================================
@@ -98,12 +116,17 @@ def score_to_grade(final_score: float) -> int:
 # 04-Research/Grading Algorithm Simulation.md dan 03-Decisions/Weakest-Link
 # Grading Override.md.
 #
-# Threshold dikalibrasi dari kasus konkret (bukan sekadar dugaan):
-# - FACTOR_FLOOR_SCORE (0.15) ~ diameter <=5.03cm / berat <=78g / warna <=39.75%
+# Threshold dikalibrasi dari kasus konkret (bukan sekadar dugaan) terhadap
+# WEIGHT_MIN_G/WEIGHT_MAX_G & SIZE_MIN_CM/SIZE_MAX_CM saat kalibrasi ini
+# dibuat (2026-08-13). Kalau konstanta itu diubah lagi, angka cm/gram di
+# bawah ini ikut bergeser -- FACTOR_FLOOR_SCORE/FACTOR_LOW_SCORE sendiri
+# (skala 0.0-1.0) tidak perlu diubah:
+# - FACTOR_FLOOR_SCORE (0.15) ~ diameter <=5.03cm / berat <=65g / warna <=39.75%
 #   -> faktor praktis di titik floor, grade dipaksa ke 5 (reject).
-# - FACTOR_LOW_SCORE (0.25) ~ diameter <=5.375cm / berat <=90g / warna <=46.25%
-#   -> dikonfirmasi dari kasus nyata: diameter 5.3cm & berat 90g harus sudah
-#   turun ke grade 4 walau faktor lain sempurna.
+# - FACTOR_LOW_SCORE (0.25) ~ diameter <=5.375cm / berat <=75g / warna <=46.25%
+#   -> dikonfirmasi dari kasus nyata: diameter 5.3cm & berat 90g (saat itu
+#   WEIGHT_MIN_G/MAX_G=60/180) harus sudah turun ke grade 4 walau faktor
+#   lain sempurna.
 FACTOR_FLOOR_SCORE = 0.15
 FACTOR_LOW_SCORE = 0.25
 
