@@ -1,18 +1,36 @@
 """
-Endpoint yang dipanggil VAPOR (bukan ESP32) saat operator klik Start/Stop
-di UI iPad -- push batch_id + threshold aktif ke backend Python, supaya
-grading_service.process_grading() bisa langsung pakai dari cache in-memory
-(app/services/batch_state.py) tanpa fetch ke Vapor tiap grading per buah.
+Endpoint yang DIMAKSUDKAN dipanggil VAPOR (bukan ESP32) saat operator klik
+Start/Stop di UI iPad -- push batch_id + threshold aktif ke backend Python,
+supaya grading_service.process_grading() bisa langsung pakai dari cache
+in-memory (app/services/batch_state.py) tanpa fetch ke Vapor tiap grading
+per buah.
 
-Alur: iPad klik Start -> Vapor bikin/aktifkan row `batch` -> Vapor POST ke
-sini (/batch/activate) dengan batch_id + threshold aktif (dari
-`aturan_threshold`) -> Python cache di memory -> semua grading berikutnya
-pakai batch_id & threshold ini sampai ada /batch/activate baru atau
-/batch/stop.
+STATUS (diperbarui 2026-08-19, lihat
+docs/superpowers/specs/2026-08-18-vapor-batch-sync-design.md): endpoint ini
+SAAT INI TIDAK PERNAH DIPANGGIL VAPOR. Vapor di-deploy ke Railway (cloud
+publik), Python berjalan lokal di jaringan hotspot -- Vapor tidak bisa
+membuka koneksi masuk ke Python, jadi push ini secara jaringan tidak
+mungkin berhasil di setup sekarang. Jalur aktif yang benar-benar mengisi
+app/services/batch_state.py sekarang adalah POLLING background
+(app/services/batch_poller.py, dijadwalkan dari app/main.py lifespan) --
+Python yang berkala nanya ke Vapor, bukan Vapor yang push ke Python.
+
+Endpoint di bawah ini SENGAJA DIPERTAHANKAN (bukan dead code yang lupa
+dihapus) buat jaga-jaga kalau topologi jaringan berubah nanti (misal Python
+bisa dijangkau lewat tunnel) -- kalau itu terjadi, push lewat endpoint ini
+akan langsung update cache yang sama tanpa nunggu siklus polling
+berikutnya, tanpa perlu ubah kode apa pun di sini.
+
+Alur yang DIMAKSUDKAN (belum berjalan): iPad klik Start -> Vapor bikin/
+aktifkan row `batch` -> Vapor POST ke sini (/batch/activate) dengan
+batch_id + threshold aktif (dari `aturan_threshold`) -> Python cache di
+memory -> semua grading berikutnya pakai batch_id & threshold ini sampai
+ada /batch/activate baru atau /batch/stop.
 
 TODO: path ini ("/batch/activate", "/batch/stop") dan bentuk payload masih
 ASUMSI dari sisi Python -- Vapor harus dikonfigurasi manggil endpoint ini
-persis dengan kontrak di bawah. Sesuaikan kalau desain Vapor beda. Lihat
+persis dengan kontrak di bawah kalau/waktu push ini benar-benar dipakai.
+Sesuaikan kalau desain Vapor beda. Lihat
 03-Decisions/Integrasi ERD Vapor - Threshold, Batch, Bentuk Wajar.md.
 """
 
@@ -68,7 +86,7 @@ def activate_batch(payload: ActivateBatchRequest):
     batch_id + threshold di memory -- dipakai semua grading berikutnya
     sampai batch ini di-stop atau ada activate baru.
     """
-    threshold = ThresholdConfig.from_vapor_response(payload.threshold.model_dump())
+    threshold = ThresholdConfig.from_vapor_response(payload.threshold.model_dump(by_alias=True))
     batch_state.activate_batch(payload.batch_id, threshold)
 
     logger.info(

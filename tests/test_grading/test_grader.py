@@ -154,11 +154,11 @@ def test_threshold_config_default_matches_rules_constants():
 
 def test_threshold_config_from_vapor_response_maps_fields():
     cfg = ThresholdConfig.from_vapor_response({
-        "diameter_min": "5.0",
-        "diameter_maks": "9.0",
-        "berat_min": "70.0",
-        "berat_maks": "200.0",
-        "warna_oranye": "40.0",
+        "diameterMin": "5.0",
+        "diameterMaks": "9.0",
+        "beratMin": "70.0",
+        "beratMaks": "200.0",
+        "warnaOranye": "40.0",
     })
     assert cfg.size_min_cm == 5.0
     assert cfg.size_max_cm == 9.0

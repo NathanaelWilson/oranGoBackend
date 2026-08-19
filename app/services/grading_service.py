@@ -13,14 +13,19 @@ from typing import Optional
 
 from app.config import settings
 from app.vision.preprocessing import preprocess_image
-from app.vision.segmentation import segment_fruit, calculate_solidity, SOLIDITY_WARNING_THRESHOLD
+from app.vision.segmentation import (
+    segment_fruit,
+    calculate_solidity,
+    SOLIDITY_WARNING_THRESHOLD,
+    SOLIDITY_REJECT_THRESHOLD,
+)
 from app.vision.measurements import calculate_diameter_cm
 from app.vision.color_analyzer import calculate_combined_orange_percentage
 from app.grading.grader import calculate_grade
 from app.storage.image_store import save_raw_image
-from app.integrations.vapor_client import send_grading_result
-from app.integrations.esp_client import notify_esp
-from app.services import batch_state
+from app.integrations.vapor_client import send_grading_result, build_hasil_sortir_payload
+from app.integrations.esp_client import notify_esp, notify_esp_invalid_object
+from app.services import batch_state, vapor_retry_queue
 from app.models.grading_result import GradingResult
 from app.utils.logger import get_logger
 
@@ -46,7 +51,7 @@ async def process_grading(
     timestamp: str,
     weight_grams: float,
     reference_marker_diameter_cm: Optional[float] = None,
-) -> GradingResult:
+) -> Optional[GradingResult]:
     """
     Jalankan pipeline penuh satu sesi grading dari 2 foto (2 sisi buah yang
     sama, supaya seluruh permukaan buah ter-capture):
@@ -65,8 +70,17 @@ async def process_grading(
     5. Hitung %warna oranye gabungan dari kedua foto (area-weighted, lihat
        color_analyzer.calculate_combined_orange_percentage) supaya mewakili
        keseluruhan permukaan buah, bukan cuma satu sisi
-    6. Hitung solidity (bentuk) tiap foto, dirata-rata -> shape_normal
-       (dipetakan ke kolom `bentuk_wajar` boolean saat dikirim ke Vapor)
+    6. Hitung solidity (bentuk) tiap foto, dirata-rata:
+       - Kalau di bawah SOLIDITY_REJECT_THRESHOLD, objek dianggap BUKAN
+         jeruk sama sekali (mis. tangan) -- pipeline berhenti DI SINI, tidak
+         ada grading/kirim ke Vapor (tidak ada kolom buat itu di
+         hasil_sortir), ESP32-C6 dikasih tahu lewat notify_esp_invalid_object(),
+         return None ke caller (app/api/routes/grade.py yang urus response
+         HTTP-nya).
+       - Selain itu, shape_normal = avg_solidity >= SOLIDITY_WARNING_THRESHOLD
+         (dipetakan ke kolom `bentuk_wajar` boolean saat dikirim ke Vapor --
+         ini sinyal KUALITAS jeruk asli, beda dari cek identitas di atas,
+         lihat catatan di app/vision/segmentation.py).
     7. Weighted scoring -> grade 1-5 (app/grading/grader.py), pakai
        threshold aktif dari langkah 1
     8. Kirim hasil lengkap ke Vapor & kirim grade saja ke ESP32-C6 (kegagalan
@@ -88,6 +102,21 @@ async def process_grading(
     processed_1, mask_1 = _decode_and_segment(image_bytes_1)
     processed_2, mask_2 = _decode_and_segment(image_bytes_2)
 
+    solidity_1 = calculate_solidity(processed_1)
+    solidity_2 = calculate_solidity(processed_2)
+    avg_solidity = (solidity_1 + solidity_2) / 2
+
+    if avg_solidity < SOLIDITY_REJECT_THRESHOLD:
+        logger.warning(
+            "Objek device=%s ditolak sebelum grading: solidity=%.4f di bawah "
+            "SOLIDITY_REJECT_THRESHOLD=%.2f (kemungkinan bukan jeruk)",
+            device_id, avg_solidity, SOLIDITY_REJECT_THRESHOLD,
+        )
+        esp_notified = await notify_esp_invalid_object()
+        if not esp_notified and settings.ESP_CALLBACK_ENABLED:
+            logger.warning("Sinyal objek-invalid gagal dikirim ke ESP32-C6 (device=%s)", device_id)
+        return None
+
     diameter_cm_1 = calculate_diameter_cm(
         mask_1,
         px_per_cm=settings.PX_PER_CM,
@@ -104,9 +133,6 @@ async def process_grading(
         [(processed_1, mask_1), (processed_2, mask_2)]
     )
 
-    solidity_1 = calculate_solidity(processed_1)
-    solidity_2 = calculate_solidity(processed_2)
-    avg_solidity = (solidity_1 + solidity_2) / 2
     shape_normal = avg_solidity >= SOLIDITY_WARNING_THRESHOLD
 
     result = calculate_grade(
@@ -123,14 +149,24 @@ async def process_grading(
 
     logger.info(
         "Grading selesai: device=%s grade=%s final_score=%.4f diameter=%.2fcm "
-        "warna=%.1f%% solidity=%.4f bentuk_wajar=%s batch_id=%s",
+        "warna=%.1f%% berat=%.1fg solidity=%.4f bentuk_wajar=%s batch_id=%s",
         device_id, result.grade, result.final_score, diameter_cm, orange_percentage,
-        avg_solidity, shape_normal, batch_id,
+        weight_grams, avg_solidity, shape_normal, batch_id,
     )
+    for factor_name, fs in result.factor_scores.items():
+        logger.info(
+            "  faktor=%-6s raw_value=%.2f score=%.4f weight=%.2f weighted_score=%.4f",
+            factor_name, fs.raw_value, fs.score, fs.weight, fs.weighted_score,
+        )
 
     sent = await send_grading_result(result)
     if not sent:
-        logger.warning("Hasil grading device=%s belum tersimpan di Vapor", device_id)
+        vapor_retry_queue.enqueue(build_hasil_sortir_payload(result))
+        logger.warning(
+            "Hasil grading device=%s belum tersimpan di Vapor, dimasukkan ke "
+            "retry queue (ukuran queue=%d)",
+            device_id, vapor_retry_queue.queue_size(),
+        )
 
     esp_notified = await notify_esp(result)
     if not esp_notified and settings.ESP_CALLBACK_ENABLED:

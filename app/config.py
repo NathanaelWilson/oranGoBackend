@@ -24,6 +24,12 @@ class Settings:
     VAPOR_API_URL: str = os.getenv("VAPOR_API_URL", "http://localhost:8080/api")
     VAPOR_API_KEY: str = os.getenv("VAPOR_API_KEY", "")
 
+    # --- Interval polling batch/threshold & retry kirim ke Vapor (detik) ---
+    # ~7-10 detik, mendekati rata-rata satu siklus grading (lihat
+    # docs/superpowers/specs/2026-08-18-vapor-batch-sync-design.md).
+    BATCH_POLL_INTERVAL_SECONDS: int = int(os.getenv("BATCH_POLL_INTERVAL_SECONDS", "8"))
+    VAPOR_RETRY_INTERVAL_SECONDS: int = int(os.getenv("VAPOR_RETRY_INTERVAL_SECONDS", "8"))
+
     # --- ESP32-C6 feedback (opsional, kirim grade untuk nyalain LED indikator) ---
     ESP_CALLBACK_ENABLED: bool = os.getenv("ESP_CALLBACK_ENABLED", "false").lower() == "true"
     # Contoh: http://172.20.10.5 (tanpa trailing slash, tanpa path /set-grade)

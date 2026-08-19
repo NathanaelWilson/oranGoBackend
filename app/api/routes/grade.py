@@ -49,4 +49,13 @@ async def grade_fruit(
         logger.exception("Pipeline grading gagal untuk device=%s", settings.DEFAULT_DEVICE_ID)
         raise HTTPException(status_code=500, detail="Gagal memproses foto")
 
+    if result is None:
+        # Solidity di bawah SOLIDITY_REJECT_THRESHOLD -- objek yang difoto
+        # kemungkinan besar bukan jeruk (lihat grading_service.process_grading).
+        # ESP32-C6 sudah dikasih tahu lewat notify_esp_invalid_object().
+        raise HTTPException(
+            status_code=422,
+            detail="Objek tidak terdeteksi sebagai jeruk (bentuk tidak menyerupai buah)",
+        )
+
     return result.to_dict()

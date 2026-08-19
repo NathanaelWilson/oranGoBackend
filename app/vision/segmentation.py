@@ -22,7 +22,27 @@ _MORPH_KERNEL = np.ones((5, 5), np.uint8)
 # bawah ini biasanya tanda ada reflection/shadow yang ikut ke-threshold
 # warna, bikin tepi mask jadi tidak rata (cekung di beberapa titik) --
 # indikasi hasil diameter/warna berikutnya berpotensi tidak akurat.
+#
+# CATATAN: ini sinyal KUALITAS untuk jeruk asli (dipetakan ke kolom
+# bentuk_wajar), BUKAN identitas objek. Jeruk asli dengan blush/cacat
+# ringan wajar turun sampai ~0.85-0.90 -- jangan dipakai buat menolak
+# objek non-jeruk (lihat SOLIDITY_REJECT_THRESHOLD di bawah, threshold
+# terpisah untuk itu).
 SOLIDITY_WARNING_THRESHOLD = 0.90
+
+# Solidity SANGAT rendah (jauh di bawah SOLIDITY_WARNING_THRESHOLD) berarti
+# kontur yang ke-threshold warna bentuknya tidak menyerupai objek bulat sama
+# sekali -- misal tangan (jari-jari bikin banyak cekungan dalam terhadap
+# convex hull-nya), bukan cuma jeruk dengan cacat kulit. Dipakai
+# grading_service.py buat menolak sesi grading SEBELUM masuk perhitungan
+# skor, supaya tidak menghasilkan grade/kirim ke Vapor untuk objek yang
+# bukan jeruk.
+#
+# ASUMSI AWAL (2026-08-19), BELUM dikalibrasi dengan sampel foto tangan/objek
+# random asli -- baru divalidasi lewat bentuk sintetis (lihat
+# tests/test_vision/test_segmentation.py). Sesuaikan angkanya begitu ada
+# data lapangan (foto tangan/objek bukan-jeruk yang salah/benar ke-reject).
+SOLIDITY_REJECT_THRESHOLD = 0.55
 
 
 def _find_raw_fruit_contour(image: np.ndarray) -> Optional[np.ndarray]:

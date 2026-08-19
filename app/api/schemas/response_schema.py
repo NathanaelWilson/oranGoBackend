@@ -16,7 +16,7 @@ class FactorScoreResponse(BaseModel):
 
 class GradeResponse(BaseModel):
     device_id: str
-    batch_id: Optional[str] = None
+    batch_id: Optional[int] = None
     timestamp: str
 
     diameter_cm: float

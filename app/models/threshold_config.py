@@ -13,8 +13,8 @@ Sumbernya bisa dua:
    Threshold, Batch, Bentuk Wajar.md di Obsidian vault).
 
 CATATAN PENTING: skema `aturan_threshold` di Vapor cuma punya SATU kolom
-`warna_oranye` (bukan pasangan min/max seperti diameter_min/diameter_maks
-atau berat_min/berat_maks). Diasumsikan itu representasi COLOR_MIN_PCT
+`warnaOranye` (bukan pasangan min/max seperti diameterMin/diameterMaks
+atau beratMin/beratMaks). Diasumsikan itu representasi COLOR_MIN_PCT
 (ambang bawah warna matang) -- color_max_pct TETAP dari konstanta lokal
 rules.COLOR_MAX_PCT, karena tidak ada kolom itu di skema Vapor. Ini ASUMSI,
 belum dikonfirmasi ke skema Vapor asli -- sesuaikan kalau ternyata beda.
@@ -49,23 +49,19 @@ class ThresholdConfig:
     @classmethod
     def from_vapor_response(cls, data: dict) -> "ThresholdConfig":
         """
-        Parse response GET aturan_threshold aktif dari Vapor.
+        Parse response GET /api/aturan-threshold dari Vapor.
 
-        Field yang diharapkan (nama kolom `aturan_threshold` di ERD, lihat
-        ERD_OranGo.svg): diameter_min, diameter_maks, berat_min, berat_maks,
-        warna_oranye. color_max_pct TIDAK ada di skema Vapor -- tetap pakai
+        Field camelCase (dikonfirmasi lewat curl langsung ke Vapor production
+        tanggal 2026-08-18): diameterMin, diameterMaks, beratMin, beratMaks,
+        warnaOranye. color_max_pct TIDAK ada di skema Vapor -- tetap pakai
         rules.COLOR_MAX_PCT (lihat catatan modul di atas).
-
-        TODO: sesuaikan nama field di bawah kalau kontrak JSON aktual Vapor
-        beda dari nama kolom DB (misal di-camelCase-kan atau dibungkus di
-        dalam key lain).
         """
         return cls(
-            size_min_cm=float(data["diameter_min"]),
-            size_max_cm=float(data["diameter_maks"]),
-            weight_min_g=float(data["berat_min"]),
-            weight_max_g=float(data["berat_maks"]),
-            color_min_pct=float(data["warna_oranye"]),
+            size_min_cm=float(data["diameterMin"]),
+            size_max_cm=float(data["diameterMaks"]),
+            weight_min_g=float(data["beratMin"]),
+            weight_max_g=float(data["beratMaks"]),
+            color_min_pct=float(data["warnaOranye"]),
             color_max_pct=rules.COLOR_MAX_PCT,
         )
 
